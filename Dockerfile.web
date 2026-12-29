@@ -13,7 +13,7 @@ RUN ESBUILD_VERSION=0.28.2 python3 scripts/minify-web.py --check && \
     mv /out-i18n /out/i18n && \
     rsvg-convert -w 192 -h 192 web/icon.svg -o /out/icon-192.png && \
     rsvg-convert -w 512 -h 512 web/icon.svg -o /out/icon-512.png && \
-    python3 -c 's=open("web/icon.svg").read(); bg="<rect x=\"17\" y=\"19\" width=\"222\" height=\"222\" rx=\"54\" fill=\"url(#b)\"/>"; assert bg in s; a,b=s.split(bg,1); open("/tmp/maskable.svg","w").write(a+"<rect x=\"0\" y=\"0\" width=\"256\" height=\"256\" fill=\"url(#b)\"/><g transform=\"translate(17.92 17.92) scale(0.86)\">"+b[:-6]+"</g></svg>")' && \
+    python3 -c 'import xml.etree.ElementTree as ET; s=open("web/icon.svg").read(); bg="<rect x=\"17\" y=\"19\" width=\"222\" height=\"222\" rx=\"54\" fill=\"url(#b)\"/>"; a,b=s.split(bg,1); body=b.rsplit("</svg>",1)[0]; out=a+"<rect x=\"0\" y=\"0\" width=\"256\" height=\"256\" fill=\"url(#b)\"/><g transform=\"translate(17.92 17.92) scale(0.86)\">"+body+"</g></svg>\n"; ET.fromstring(out); open("/tmp/maskable.svg","w").write(out)' && \
     rsvg-convert -w 512 -h 512 /tmp/maskable.svg -o /out/icon-maskable-512.png
 
 FROM nginxinc/nginx-unprivileged:1.31.7-alpine
