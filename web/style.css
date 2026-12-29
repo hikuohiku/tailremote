@@ -365,7 +365,7 @@ body.view-mode {
   background: #1d4ed8;
   border-color: #60a5fa;
 }
-#connection :is(#addVirtualButton, #keepDirection, #copyForAI) {
+#connection :is(#addVirtualButton, #keepDirection, #copyForAI, #connHostsButton) {
   display: inline-flex;
   align-items: center;
   padding: 8px 16px;
@@ -379,7 +379,7 @@ body.view-mode {
   opacity: 0.86;
   transition: opacity 0.15s ease, transform 0.08s ease;
 }
-#connection :is(#addVirtualButton, #keepDirection, #copyForAI):hover {
+#connection :is(#addVirtualButton, #keepDirection, #copyForAI, #connHostsButton):hover {
   opacity: 1;
 }
 #connection #copyForAI.copied {

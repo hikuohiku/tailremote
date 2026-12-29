@@ -533,6 +533,29 @@ function startViewer() {
     reveal();
     if (e?.detail > 0) restoreStageFocus($('revealBar'));
   };
+  const hostPrefixSeg = location.pathname.slice(1).split('/')[0];
+  if (hostPrefixSeg && hostPrefixSeg !== 'display' && hostPrefixSeg !== 'index.html') {
+    const hostsLabel = /^ja\b/i.test(navigator.language || '') ? 'ホスト一覧' : 'All hosts';
+    const goHosts = () => {
+      session?.setSuppressAutoReconnect?.(true);
+      session?.retireOnPageHide?.();
+      location.assign(location.origin + '/');
+    };
+    const tbHosts = $('hostsButton');
+    if (tbHosts) {
+      tbHosts.hidden = false;
+      tbHosts.title = hostsLabel;
+      tbHosts.setAttribute('aria-label', hostsLabel);
+      tbHosts.onclick = goHosts;
+    }
+    const connHosts = $('connHostsButton');
+    if (connHosts) {
+      connHosts.hidden = false;
+      connHosts.textContent = hostsLabel;
+      connHosts.onclick = goHosts;
+    }
+    navigator.serviceWorker?.register('/sw.js').catch(() => {});
+  }
   $('switchDirection').onclick = () => session.connect(true);
   $('keepDirection').onclick = () => overlay.showConnection(t('conn.kept'), true);
   $('reconnect').onclick = load;

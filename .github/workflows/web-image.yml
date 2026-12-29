@@ -8,6 +8,7 @@ on:
       - 'web-v*'
     paths:
       - 'web/**'
+      - 'pwa/**'
       - 'scripts/minify-web.py'
       - 'scripts/minify_web_assets.py'
       - 'tests/*.test.mjs'
