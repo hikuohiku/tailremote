@@ -135,19 +135,13 @@ export function inputSender(channel, mouseChannel) {
   let pendingWheel = null;
   let pointerSeq = 0;
   let lastMoveTime = -Infinity;
-  let lastDragMoveTime = -Infinity;
-  let lastDragArrivalTime = -Infinity;
-  let dragArrivalEmaMs = 12.0;
-  let lastSendStart = 0;
-  let lastRelSendStart = 0;
-  let drainEmaMs = 0;
-  let relDrainEmaMs = 0;
+  let lastRelMoveTime = -Infinity;
   let lastSentX = -1;
   let lastSentY = -1;
   let lastSentMods = -1;
   let lastSentOnReliable = false;
   let unreliableSinceBarrier = false;
-  let lastHoverEvent = null;
+  let lastUnreliableMove = null;
   let movePaceTimer = 0;
   let wheelPaceTimer = 0;
   let settleMove = null;
@@ -157,9 +151,9 @@ export function inputSender(channel, mouseChannel) {
   let settleNeedsFlush = false;
   let settleSchedule = null;
   const MOVE_BASE_INTERVAL_MS = 1.95;
-  const MOVE_MAX_INTERVAL_MS = 8.0;
-  const DRAG_STORM_INTERVAL_MS = 14.0;
-  const DRAG_MAX_INTERVAL_MS = 32.0;
+  const MOUSE_MAX_BUFFERED_BYTES = 4096;
+  const MOUSE_LOW_BUFFERED_BYTES = 1024;
+  const RELIABLE_MOVE_MAX_BUFFERED_BYTES = 4096;
   const JUMP_BYPASS_U16 = 1000;
   const SETTLE_JUMP_IDLE_MS = 35;
   const WHEEL_MIN_INTERVAL_MS = 8;
@@ -173,7 +167,7 @@ export function inputSender(channel, mouseChannel) {
   const wheelView = new DataView(wheelBuf);
   const keyBuf = new ArrayBuffer(260);
   const keyBytes = new Uint8Array(keyBuf);
-  const moveChannel = (event) => (!event.buttons && mouseChannel?.readyState === 'open' ? mouseChannel : channel);
+  const moveChannel = () => (mouseChannel?.readyState === 'open' ? mouseChannel : channel);
   const nextPointerSeq = () => {
     pointerSeq = (pointerSeq + 1) >>> 0;
     if (pointerSeq === 0) pointerSeq = 1;
@@ -200,11 +194,7 @@ export function inputSender(channel, mouseChannel) {
   }
   function flushDeferredSettle() {
     if (!settleNeedsFlush || !settleMove || pendingMove) return;
-    if (
-      mouseChannel?.readyState === 'open' &&
-      (mouseChannel.bufferedAmount || 0) === 0 &&
-      (channel.bufferedAmount || 0) === 0
-    ) {
+    if (mouseChannel && canSendMove(mouseChannel)) {
       settleNeedsFlush = false;
       sendMoveRaw(mouseChannel, settleMove);
     }
@@ -223,7 +213,7 @@ export function inputSender(channel, mouseChannel) {
       return;
     }
     if (settleStage < settleSchedule.length) {
-      if ((mouseChannel.bufferedAmount || 0) === 0 && (channel.bufferedAmount || 0) === 0) {
+      if (canSendMove(mouseChannel)) {
         settleNeedsFlush = false;
         sendMoveRaw(mouseChannel, settleMove);
       } else {
@@ -250,10 +240,6 @@ export function inputSender(channel, mouseChannel) {
     moveView.setUint16(2, ux, true);
     moveView.setUint16(4, uy, true);
     moveView.setUint32(6, nextPointerSeq(), true);
-    if (target.bufferedAmount === 0) {
-      if (target === mouseChannel) lastSendStart = performance.now();
-      else lastRelSendStart = performance.now();
-    }
     target.send(moveBuf);
     lastSentX = ux;
     lastSentY = uy;
@@ -261,7 +247,7 @@ export function inputSender(channel, mouseChannel) {
     lastSentOnReliable = target === channel;
     if (target === mouseChannel) {
       unreliableSinceBarrier = true;
-      lastHoverEvent = event;
+      lastUnreliableMove = event;
     } else {
       unreliableSinceBarrier = false;
     }
@@ -288,7 +274,7 @@ export function inputSender(channel, mouseChannel) {
         settleTimer = setTimeout(onSettleTimer, settleSchedule[0]);
       }
     } else {
-      lastDragMoveTime = now;
+      lastRelMoveTime = now;
       cancelSettle();
     }
   }
@@ -336,25 +322,13 @@ export function inputSender(channel, mouseChannel) {
     channel.send(keyBytes.subarray(0, 4 + written));
   }
   channel.bufferedAmountLowThreshold = 0;
-  if (mouseChannel) mouseChannel.bufferedAmountLowThreshold = 0;
+  if (mouseChannel) mouseChannel.bufferedAmountLowThreshold = MOUSE_LOW_BUFFERED_BYTES;
   function canSendMove(target) {
     if (target.readyState !== 'open') return false;
     if (target === mouseChannel) {
-      return (target.bufferedAmount || 0) === 0 && (channel.bufferedAmount || 0) === 0;
+      return (target.bufferedAmount || 0) <= MOUSE_MAX_BUFFERED_BYTES;
     }
-    return (target.bufferedAmount || 0) === 0;
-  }
-  function moveIntervalMs(isReliable) {
-    if (isReliable) {
-      const drain = Math.max(drainEmaMs, relDrainEmaMs);
-      const bp = drain <= 0.6 ? MOVE_BASE_INTERVAL_MS : Math.min(DRAG_MAX_INTERVAL_MS, Math.max(MOVE_BASE_INTERVAL_MS, drain * 5.0));
-      if (dragArrivalEmaMs >= 5.5) return bp;
-      const stormT = Math.min(1, (5.5 - dragArrivalEmaMs) / 1.5);
-      const storm = MOVE_BASE_INTERVAL_MS + stormT * (DRAG_STORM_INTERVAL_MS - MOVE_BASE_INTERVAL_MS);
-      return Math.max(bp, storm);
-    }
-    if (drainEmaMs <= 0.6) return MOVE_BASE_INTERVAL_MS;
-    return Math.min(MOVE_MAX_INTERVAL_MS, Math.max(MOVE_BASE_INTERVAL_MS, drainEmaMs * 2.2));
+    return (target.bufferedAmount || 0) <= RELIABLE_MOVE_MAX_BUFFERED_BYTES;
   }
   function isLargeJump(event) {
     if (lastSentX < 0) return true;
@@ -364,19 +338,18 @@ export function inputSender(channel, mouseChannel) {
   }
   function flushMove(force = false) {
     if (!pendingMove) return;
-    const target = moveChannel(pendingMove);
+    const target = moveChannel();
     if (target.readyState !== 'open') return;
     if (!force && !canSendMove(target)) return;
     const isReliable = target !== mouseChannel;
     const now = performance.now();
-    const elapsed = now - (isReliable ? lastDragMoveTime : lastMoveTime);
-    const interval = moveIntervalMs(isReliable);
-    if (!force && elapsed + 0.05 < interval && (isReliable || !isLargeJump(pendingMove))) {
+    const elapsed = now - (isReliable ? lastRelMoveTime : lastMoveTime);
+    if (!force && elapsed + 0.05 < MOVE_BASE_INTERVAL_MS && (isReliable || !isLargeJump(pendingMove))) {
       if (!movePaceTimer) {
         movePaceTimer = setTimeout(() => {
           movePaceTimer = 0;
           flushMove();
-        }, Math.max(0.5, interval - elapsed));
+        }, Math.max(0.5, MOVE_BASE_INTERVAL_MS - elapsed));
       }
       return;
     }
@@ -400,12 +373,6 @@ export function inputSender(channel, mouseChannel) {
     sendWheel(ev);
   }
   channel.onbufferedamountlow = () => {
-    if (lastRelSendStart > 0) {
-      const dt = Math.min(32, Math.max(0, performance.now() - lastRelSendStart));
-      const alpha = dt < relDrainEmaMs ? 0.5 : 0.2;
-      relDrainEmaMs = relDrainEmaMs * (1 - alpha) + dt * alpha;
-      lastRelSendStart = 0;
-    }
     if (channel.readyState === 'open') {
       flushWheel();
       flushMove();
@@ -414,7 +381,6 @@ export function inputSender(channel, mouseChannel) {
   };
   if (typeof channel.addEventListener === 'function') {
     channel.addEventListener('close', () => {
-      lastRelSendStart = 0;
       cancelPending();
       if (activeSender === sender) {
         activeSender = null;
@@ -425,9 +391,8 @@ export function inputSender(channel, mouseChannel) {
   if (mouseChannel) {
     const onMouseClose = () => {
       cancelSettle();
-      lastSendStart = 0;
       if (pendingMove && channel.readyState === 'open') {
-        flushMove();
+        flushMove(true);
       } else {
         clearMovePending();
       }
@@ -438,12 +403,6 @@ export function inputSender(channel, mouseChannel) {
       mouseChannel.onclose = onMouseClose;
     }
     mouseChannel.onbufferedamountlow = () => {
-      if (lastSendStart > 0) {
-        const dt = Math.min(8, Math.max(0, performance.now() - lastSendStart));
-        const alpha = dt < drainEmaMs ? 0.5 : 0.2;
-        drainEmaMs = drainEmaMs * (1 - alpha) + dt * alpha;
-        lastSendStart = 0;
-      }
       if (mouseChannel.readyState === 'open') {
         flushMove();
         flushDeferredSettle();
@@ -457,12 +416,19 @@ export function inputSender(channel, mouseChannel) {
       movePaceTimer = 0;
     }
   }
-  function flushOrClearMove() {
+  function flushOrClearMove(action) {
     cancelSettle();
     if (pendingMove?.buttons) {
-      flushMove(true);
-    } else {
+      const ev = pendingMove;
       clearMovePending();
+      if (channel.readyState === 'open') {
+        sendMove(channel, ev);
+      }
+      return;
+    }
+    clearMovePending();
+    if (action === 'up' && unreliableSinceBarrier && lastUnreliableMove?.buttons && channel.readyState === 'open') {
+      sendMoveRaw(channel, lastUnreliableMove);
     }
   }
   function flushMoveReliable() {
@@ -476,8 +442,8 @@ export function inputSender(channel, mouseChannel) {
       return;
     }
     clearMovePending();
-    if (unreliableSinceBarrier && lastHoverEvent && channel.readyState === 'open') {
-      sendMoveRaw(channel, lastHoverEvent);
+    if (unreliableSinceBarrier && lastUnreliableMove && channel.readyState === 'open') {
+      sendMoveRaw(channel, lastUnreliableMove);
     }
   }
   function cancelPending() {
@@ -492,18 +458,9 @@ export function inputSender(channel, mouseChannel) {
   const sender = (event) => {
     if (channel.readyState === 'open') activeSender = sender;
     if (event.type === 'pointer' && event.action === 'move') {
-      const target = moveChannel(event);
+      const target = moveChannel();
       if (target.readyState !== 'open') return false;
       if (pendingWheel) flushWheel(true);
-      if (event.buttons) {
-        const now = performance.now();
-        if (lastDragArrivalTime > -Infinity) {
-          const dt = Math.min(50, Math.max(0, now - lastDragArrivalTime));
-          const alpha = dt < dragArrivalEmaMs ? 0.5 : 0.25;
-          dragArrivalEmaMs = dragArrivalEmaMs * (1 - alpha) + dt * alpha;
-        }
-        lastDragArrivalTime = now;
-      }
       if (pendingMove && pendingMove.buttons && (pendingMove.buttons !== event.buttons || pendingMove.modifiers !== event.modifiers)) {
         flushMove(true);
       }
@@ -533,11 +490,9 @@ export function inputSender(channel, mouseChannel) {
         }, WHEEL_MIN_INTERVAL_MS);
       }
     } else if (event.type === 'pointer' && (event.action === 'down' || event.action === 'up')) {
-      flushOrClearMove();
+      flushOrClearMove(event.action);
       if (event.action === 'down') {
-        lastDragMoveTime = -Infinity;
-        lastDragArrivalTime = -Infinity;
-        dragArrivalEmaMs = 12.0;
+        lastRelMoveTime = -Infinity;
       }
       flushWheel(true);
       sendButton(event);

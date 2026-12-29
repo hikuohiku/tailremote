@@ -55,19 +55,19 @@ test('inputSender encodes IME DOM codes in binary key frames', () => {
   }
 });
 
-test('inputSender keeps drag moves on reliable channel and flushes pending drag move before mouse-up', () => {
+test('inputSender streams drag moves over mouseChannel without storm throttling and emits reliable barrier before mouse-up', async () => {
   const relFrames = [];
   const unrelFrames = [];
   const channel = {
     readyState: 'open',
-    bufferedAmount: 0,
+    bufferedAmount: 128,
     send(data) {
       relFrames.push(new Uint8Array(data.slice ? data.slice(0) : data));
     },
   };
   const mouseChannel = {
     readyState: 'open',
-    bufferedAmount: 0,
+    bufferedAmount: 64,
     send(data) {
       unrelFrames.push(new Uint8Array(data.slice ? data.slice(0) : data));
     },
@@ -76,17 +76,71 @@ test('inputSender keeps drag moves on reliable channel and flushes pending drag 
 
   send({ type: 'pointer', action: 'down', button: 0, buttons: 1, x: 0.2, y: 0.2, modifiers: 0 });
   send({ type: 'pointer', action: 'move', button: 0, buttons: 1, x: 0.25, y: 0.25, modifiers: 0 });
+  await new Promise((resolve) => setTimeout(resolve, 4));
+  send({ type: 'pointer', action: 'move', button: 0, buttons: 1, x: 0.3, y: 0.3, modifiers: 0 });
+  await new Promise((resolve) => setTimeout(resolve, 4));
   send({ type: 'pointer', action: 'move', button: 0, buttons: 1, x: 0.4, y: 0.4, modifiers: 0 });
   send({ type: 'pointer', action: 'up', button: 0, buttons: 0, x: 0.4, y: 0.4, modifiers: 0 });
 
-  assert.equal(unrelFrames.length, 0);
+  const decodeXs = (frames) => {
+    const out = [];
+    for (const f of frames) {
+      assert.equal(f[0], 0x01);
+      const x = new DataView(f.buffer, f.byteOffset, f.byteLength).getUint16(2, true);
+      if (out[out.length - 1] !== x) out.push(x);
+    }
+    return out;
+  };
+  assert.deepEqual(
+    decodeXs(unrelFrames),
+    [0.25, 0.3, 0.4].map((v) => Math.round(v * 65535)),
+  );
   assert.deepEqual(
     relFrames.map((f) => f[0]),
-    [0x02, 0x01, 0x01, 0x03],
+    [0x02, 0x01, 0x03],
   );
-  const viewLastMove = new DataView(relFrames[2].buffer, relFrames[2].byteOffset, relFrames[2].byteLength);
+  const viewLastMove = new DataView(relFrames[1].buffer, relFrames[1].byteOffset, relFrames[1].byteLength);
   assert.equal(viewLastMove.getUint16(2, true), Math.round(0.4 * 65535));
   assert.equal(viewLastMove.getUint16(4, true), Math.round(0.4 * 65535));
+  send.cancelPending();
+});
+
+test('inputSender streams hover moves even when packets are in flight on mouseChannel and reliable channel', async () => {
+  const relFrames = [];
+  const unrelFrames = [];
+  const channel = {
+    readyState: 'open',
+    bufferedAmount: 256,
+    send(data) {
+      relFrames.push(new Uint8Array(data.slice ? data.slice(0) : data));
+    },
+  };
+  const mouseChannel = {
+    readyState: 'open',
+    bufferedAmount: 80,
+    send(data) {
+      unrelFrames.push(new Uint8Array(data.slice ? data.slice(0) : data));
+    },
+  };
+  const send = inputSender(channel, mouseChannel);
+
+  for (let i = 1; i <= 5; i++) {
+    send({ type: 'pointer', action: 'move', button: 0, buttons: 0, x: i * 0.1, y: i * 0.1, modifiers: 0 });
+    await new Promise((resolve) => setTimeout(resolve, 4));
+  }
+
+  const distinctXs = [];
+  for (const f of unrelFrames) {
+    assert.equal(f[0], 0x01);
+    const x = new DataView(f.buffer, f.byteOffset, f.byteLength).getUint16(2, true);
+    if (distinctXs[distinctXs.length - 1] !== x) distinctXs.push(x);
+  }
+  assert.deepEqual(
+    distinctXs,
+    [0.1, 0.2, 0.3, 0.4, 0.5].map((v) => Math.round(v * 65535)),
+  );
+  assert.equal(relFrames.length, 0);
+  send.cancelPending();
 });
 
 test('inputSender flushes coalesced wheel before discrete keydown under backpressure', () => {
@@ -256,7 +310,7 @@ test('inputSender flushes queued hover move reliably before key and JSON boundar
   const send = inputSender(channel, mouseChannel);
 
   send({ type: 'pointer', action: 'move', button: 0, buttons: 0, x: 0.2, y: 0.2, modifiers: 1 });
-  mouseChannel.bufferedAmount = 16;
+  mouseChannel.bufferedAmount = 8192;
   send({ type: 'pointer', action: 'move', button: 0, buttons: 0, x: 0.21, y: 0.21, modifiers: 1 });
   assert.equal(unrelFrames.length, 1);
 
@@ -384,7 +438,7 @@ test('inputSender flushes queued hover move reliably before coordinate-free whee
   const send = inputSender(channel, mouseChannel);
 
   send({ type: 'pointer', action: 'move', button: 0, buttons: 0, x: 0.2, y: 0.2, modifiers: 0 });
-  mouseChannel.bufferedAmount = 16;
+  mouseChannel.bufferedAmount = 8192;
   send({ type: 'pointer', action: 'move', button: 0, buttons: 0, x: 0.7, y: 0.7, modifiers: 0 });
   send({ type: 'wheel', dx: 0, dy: 50, modifiers: 0 });
 
@@ -422,7 +476,7 @@ test('inputSender flushes queued hover move to reliable channel when mouseChanne
   const send = inputSender(channel, mouseChannel);
 
   send({ type: 'pointer', action: 'move', button: 0, buttons: 0, x: 0.2, y: 0.2, modifiers: 0 });
-  mouseChannel.bufferedAmount = 16;
+  mouseChannel.bufferedAmount = 8192;
   send({ type: 'pointer', action: 'move', button: 0, buttons: 0, x: 0.6, y: 0.6, modifiers: 0 });
   assert.equal(unrelFrames.length, 1);
   assert.equal(relFrames.length, 0);
