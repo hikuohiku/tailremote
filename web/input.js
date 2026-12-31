@@ -407,13 +407,21 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
   });
   stage.addEventListener('contextmenu', (event) => event.preventDefault());
   let pinch, pinchTimer;
+  let remoteZoom = false;
+  let onRemoteZoomChange = null;
+  function beginPinch(point) {
+    if (!point) return;
+    if (!pinch) send({ type: 'magnify', phase: 'begin', ...point, amount: 0 });
+    pinch = point;
+  }
   function changePinch(point, amount) {
+    if (!point) return;
     if (!pinch) send({ type: 'magnify', phase: 'begin', ...point, amount: 0 });
     pinch = point;
     if (amount && Number.isFinite(amount)) send({ type: 'magnify', phase: 'change', ...point, amount });
   }
-  function endPinch() {
-    if (pinch) send({ type: 'magnify', phase: 'end', ...pinch, amount: 0 });
+  function endPinch(emitWire = true) {
+    if (pinch && emitWire) send({ type: 'magnify', phase: 'end', ...pinch, amount: 0 });
     pinch = null;
     clearTimeout(pinchTimer);
   }
@@ -598,6 +606,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     moveMouse,
     flushPendingTap,
     cancelGesture,
+    cancelRemotePinch,
     cancelSoftKeyboard,
     isTouchGestureActive,
     openSoftKeyboard,
@@ -632,6 +641,16 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     onHardwareKey: hardwareKey,
     onProxyBlur: () => releaseAll(),
     isCapturingPaste: () => capturingPaste,
+    isRemoteZoom: () => remoteZoom,
+    beginMagnify: (point) => {
+      clearTimeout(pinchTimer);
+      beginPinch(point || state.pos);
+    },
+    changeMagnify: (point, amount) => {
+      clearTimeout(pinchTimer);
+      changePinch(point || state.pos, amount);
+    },
+    endMagnify: () => endPinch(),
   });
   flushPendingTapRef = flushPendingTap;
 
@@ -648,7 +667,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     pendingInput = null;
     queuedMove = null;
     queuedTaps.length = 0;
-    endPinch();
+    endPinch(emitWire);
     const hadLatched = latched.size > 0;
     if (emitWire) {
       for (const code of [...wireHeld]) emitKey('up', code, 0);
@@ -760,6 +779,37 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     scroll(dx, dy) {
       if (!zoom.frame) return;
       send({ type: 'wheel', ...state.pos, dx, dy, modifiers: modifiers() });
+    },
+    isRemoteZoom: () => remoteZoom,
+    setRemoteZoom(enabled) {
+      const next = Boolean(enabled);
+      if (remoteZoom === next) return remoteZoom;
+      remoteZoom = next;
+      if (!next) {
+        cancelRemotePinch?.();
+        endPinch();
+      }
+      onRemoteZoomChange?.(remoteZoom);
+      return remoteZoom;
+    },
+    toggleRemoteZoom() {
+      return this.setRemoteZoom(!remoteZoom);
+    },
+    set onRemoteZoomChange(fn) {
+      onRemoteZoomChange = fn;
+    },
+    magnifyStart() {
+      if (!zoom.frame) return;
+      clearTimeout(pinchTimer);
+      beginPinch(state.pos);
+    },
+    magnifyBy(amount) {
+      if (!zoom.frame) return;
+      clearTimeout(pinchTimer);
+      changePinch(state.pos, amount);
+    },
+    magnifyEnd() {
+      endPinch();
     },
   };
 }

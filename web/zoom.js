@@ -35,6 +35,7 @@ export function createZoom(stage, video) {
   const toolbarEl = typeof document !== 'undefined' ? document.getElementById('toolbar') : null;
   const mouseDockEl = typeof document !== 'undefined' ? document.getElementById('mouseDock') : null;
   const dockKeyboardEl = typeof document !== 'undefined' ? document.getElementById('dockKeyboard') : null;
+  const dockZoomEl = typeof document !== 'undefined' ? document.getElementById('dockZoom') : null;
 
   function invalidateSlacks() {
     cachedTopSlack = null;
@@ -71,6 +72,10 @@ export function createZoom(stage, video) {
     }
     if (dockKeyboardEl && !dockKeyboardEl.hidden && !dockKeyboardEl.classList.contains('dock-hidden')) {
       const r = dockKeyboardEl.getBoundingClientRect();
+      if (r.height > 0) inset = Math.max(inset, viewBottom - r.top);
+    }
+    if (dockZoomEl && !dockZoomEl.hidden && !dockZoomEl.classList.contains('dock-hidden')) {
+      const r = dockZoomEl.getBoundingClientRect();
       if (r.height > 0) inset = Math.max(inset, viewBottom - r.top);
     }
     cachedBottomSlack = Math.max(viewport.height / 3, inset > 0 ? inset + 12 : 72);
@@ -524,7 +529,8 @@ export function createZoom(stage, video) {
       (isTouchMode() ? 1 : 0) |
       (toolbarEl && !toolbarEl.hidden && !toolbarEl.classList.contains('collapsed') ? 2 : 0) |
       (mouseDockEl && !mouseDockEl.hidden && !mouseDockEl.classList.contains('dock-hidden') ? 4 : 0) |
-      (dockKeyboardEl && !dockKeyboardEl.hidden && !dockKeyboardEl.classList.contains('dock-hidden') ? 8 : 0);
+      (dockKeyboardEl && !dockKeyboardEl.hidden && !dockKeyboardEl.classList.contains('dock-hidden') ? 8 : 0) |
+      (dockZoomEl && !dockZoomEl.hidden && !dockZoomEl.classList.contains('dock-hidden') ? 16 : 0);
     let lastSlackSig = readSlackLayoutSig();
     const slackObserver = new MutationObserver(() => {
       const nextSig = readSlackLayoutSig();
@@ -537,10 +543,12 @@ export function createZoom(stage, video) {
     if (toolbarEl) slackObserver.observe(toolbarEl, { attributes: true, attributeFilter: ['class', 'hidden'] });
     if (mouseDockEl) slackObserver.observe(mouseDockEl, { attributes: true, attributeFilter: ['class', 'hidden', 'aria-hidden'] });
     if (dockKeyboardEl) slackObserver.observe(dockKeyboardEl, { attributes: true, attributeFilter: ['class', 'hidden', 'aria-hidden'] });
+    if (dockZoomEl) slackObserver.observe(dockZoomEl, { attributes: true, attributeFilter: ['class', 'hidden', 'aria-hidden'] });
   }
   toolbarEl?.addEventListener('transitionend', invalidateSlacks, { passive: true });
   mouseDockEl?.addEventListener('transitionend', invalidateSlacks, { passive: true });
   dockKeyboardEl?.addEventListener('transitionend', invalidateSlacks, { passive: true });
+  dockZoomEl?.addEventListener('transitionend', invalidateSlacks, { passive: true });
   watchDensity(() => window.devicePixelRatio, measure);
   measure();
   return view;

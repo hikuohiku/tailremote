@@ -1,4 +1,4 @@
-import { t } from './i18n.js';
+import { getLanguage, onLanguageChange, t } from './i18n.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -21,6 +21,7 @@ export function installMobileUI({
 }) {
   const mouseDock = $('mouseDock');
   const dockKeyboard = $('dockKeyboard');
+  const dockZoom = $('dockZoom');
   const mouseButton = $('mouseButton');
   const keyBar = $('keyBar');
   const softKeyboard = $('softKeyboard');
@@ -40,10 +41,23 @@ export function installMobileUI({
 
   let draggingCount = 0;
 
+  function syncDockZoomButton() {
+    if (!dockZoom) return;
+    const on = Boolean(input.isRemoteZoom?.());
+    const label =
+      getLanguage() === 'ja'
+        ? (on ? '接続先ズーム: ON' : '接続先ズーム: OFF')
+        : (on ? 'Remote zoom: On' : 'Remote zoom: Off');
+    dockZoom.setAttribute('aria-pressed', String(on));
+    dockZoom.setAttribute('aria-label', label);
+    dockZoom.title = label;
+  }
+
   function refreshTouchMode() {
     if (!touchViewer) {
       mouseDock.hidden = true;
       if (dockKeyboard) dockKeyboard.hidden = true;
+      if (dockZoom) dockZoom.hidden = true;
       return;
     }
     const prefs = getPrefs();
@@ -61,6 +75,12 @@ export function installMobileUI({
       setDockHidden(dockKeyboard, kbOpen);
       dockKeyboard.setAttribute('aria-pressed', String(kbOpen));
       dockKeyboard.hidden = false;
+    }
+    if (dockZoom) {
+      setClass(dockZoom, 'dock-solo', !mouseOn);
+      setDockHidden(dockZoom, kbOpen);
+      syncDockZoomButton();
+      dockZoom.hidden = false;
     }
     mouseButton.setAttribute('aria-pressed', String(mouseOn));
     if (mouseOn) input.showCursor();
@@ -160,28 +180,40 @@ export function installMobileUI({
       if (!wheelDrag) return;
       const dt = Math.min(0.05, Math.max(0, (now - wheelDrag.lastTickAt) / 1000));
       wheelDrag.lastTickAt = now;
+      const magnifying = Boolean(wheelDrag.magnifying && input.isRemoteZoom?.());
       const offset = wheelDrag.currentY - wheelDrag.startY;
-      const absOffset = Math.abs(offset) * (offset > 0 ? 1.35 : 1);
+      const absOffset = Math.abs(offset) * (!magnifying && offset > 0 ? 1.35 : 1);
       if (absOffset >= 20 && now - wheelDrag.lastMoveAt >= 280 && dt > 0) {
         const excess = Math.min(48, absOffset - 20);
         const speed = 110 + excess * 9;
         const step = Math.sign(offset) * speed * dt;
         wheelOffset = (wheelOffset + step * 0.45) % 600;
         mouseWheel.style.setProperty('--wheel-offset', wheelOffset.toFixed(1) + 'px');
-        input.scroll(0, step);
+        if (magnifying) {
+          if (!wheelDrag.magnifyStarted) {
+            wheelDrag.magnifyStarted = true;
+            input.magnifyStart?.();
+          }
+          input.magnifyBy?.(-step / 140);
+        } else {
+          input.scroll(0, step);
+        }
       }
       wheelDrag.autoRaf = requestAnimationFrame(tickWheelHold);
     };
     const endWheel = (e, triggerTap) => {
       if (!wheelDrag || (e && wheelDrag.id !== e.pointerId)) return;
       const wasScrolled = wheelDrag.scrolled;
+      const wasMagnifying = wheelDrag.magnifyStarted;
       if (wheelDrag.autoRaf) cancelAnimationFrame(wheelDrag.autoRaf);
       if (e?.pointerId != null && mouseWheel.hasPointerCapture?.(e.pointerId)) {
         mouseWheel.releasePointerCapture(e.pointerId);
       }
       mouseWheel.classList.remove('held', 'scrolling');
       wheelDrag = null;
-      if (triggerTap && !wasScrolled) {
+      if (wasMagnifying) {
+        input.magnifyEnd?.();
+      } else if (triggerTap && !wasScrolled) {
         input.mouseButtonDown(1);
         input.mouseButtonUp(1);
       }
@@ -198,6 +230,8 @@ export function installMobileUI({
         lastY: e.clientY,
         currentY: e.clientY,
         scrolled: false,
+        magnifying: Boolean(input.isRemoteZoom?.()),
+        magnifyStarted: false,
         lastMoveAt: now,
         lastEventAt: now,
         lastTickAt: now,
@@ -211,12 +245,17 @@ export function installMobileUI({
       e.stopPropagation();
       const now = performance.now();
       const dy = e.clientY - wheelDrag.lastY;
+      const magnifying = Boolean(wheelDrag.magnifying && input.isRemoteZoom?.());
       wheelDrag.currentY = e.clientY;
       if (!wheelDrag.scrolled) {
         if (Math.abs(e.clientY - wheelDrag.startY) < 4) return;
         wheelDrag.scrolled = true;
         mouseWheel.classList.remove('held');
         mouseWheel.classList.add('scrolling');
+        if (magnifying) {
+          wheelDrag.magnifyStarted = true;
+          input.magnifyStart?.();
+        }
         wheelDrag.lastTickAt = now;
         wheelDrag.autoRaf = requestAnimationFrame(tickWheelHold);
       }
@@ -234,9 +273,18 @@ export function installMobileUI({
       wheelDrag.lastY = e.clientY;
       wheelOffset = (wheelOffset + dy) % 600;
       mouseWheel.style.setProperty('--wheel-offset', wheelOffset.toFixed(1) + 'px');
-      const dirGain = dy > 0 ? 1.45 : 1;
+      const dirGain = !magnifying && dy > 0 ? 1.45 : 1;
       const accel = wheelAccel(wheelDrag.velEma);
-      input.scroll(0, dy * 2.2 * dirGain * accel);
+      const step = dy * 2.2 * dirGain * accel;
+      if (magnifying) {
+        if (!wheelDrag.magnifyStarted) {
+          wheelDrag.magnifyStarted = true;
+          input.magnifyStart?.();
+        }
+        input.magnifyBy?.(-step / 140);
+      } else {
+        input.scroll(0, step);
+      }
     });
     mouseWheel.addEventListener('pointerup', (e) => endWheel(e, true));
     mouseWheel.addEventListener('pointercancel', (e) => endWheel(e, false));
@@ -510,6 +558,22 @@ export function installMobileUI({
     dockKeyboard.onclick = (e) => {
       e.stopPropagation();
       toggleSoftKeyboard();
+    };
+  }
+  if (dockZoom) {
+    input.onRemoteZoomChange = syncDockZoomButton;
+    onLanguageChange(syncDockZoomButton);
+    syncDockZoomButton();
+    dockZoom.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      input.flushPendingTap?.();
+    });
+    dockZoom.onclick = (e) => {
+      e.stopPropagation();
+      input.flushPendingTap?.();
+      input.toggleRemoteZoom?.();
+      syncDockZoomButton();
+      restoreStageFocus?.(dockZoom);
     };
   }
 

@@ -1192,7 +1192,9 @@ body.view-mode {
     box-shadow 0.2s cubic-bezier(0.22, 1, 0.36, 1),
     background-color 0.2s cubic-bezier(0.22, 1, 0.36, 1);
 }
-#dockKeyboard {
+#dockKeyboard,
+#dockZoom {
+  --dock-btn-x: 101px;
   position: absolute;
   z-index: 2;
   left: 50%;
@@ -1215,24 +1217,42 @@ body.view-mode {
   user-select: none;
   -webkit-user-select: none;
   opacity: 1;
-  transform: translate3d(101px, 0, 0) scale(1);
+  transform: translate3d(var(--dock-btn-x), 0, 0) scale(1);
   will-change: transform, opacity;
   transition:
     opacity 0.18s ease,
-    transform 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+    transform 0.3s cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 0.18s ease,
+    border-color 0.18s ease,
+    box-shadow 0.18s ease;
 }
-#dockKeyboard.dock-hidden {
+#dockZoom {
+  --dock-btn-x: -147px;
+}
+#dockZoom[aria-pressed='true'] {
+  background: rgba(59, 130, 246, 0.42);
+  border-color: rgba(96, 165, 250, 0.82);
+  color: #ffffff;
+  box-shadow:
+    0 8px 24px rgba(0, 0, 0, 0.28),
+    0 0 0 1px rgba(96, 165, 250, 0.24),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+#dockKeyboard.dock-hidden,
+#dockZoom.dock-hidden {
   opacity: 0;
-  transform: translate3d(101px, 18px, 0) scale(0.86);
+  transform: translate3d(var(--dock-btn-x), 18px, 0) scale(0.86);
   pointer-events: none;
 }
-#viewer:has(#mouseDock.dragging) #dockKeyboard {
+#viewer:has(#mouseDock.dragging) #dockKeyboard,
+#viewer:has(#mouseDock.dragging) #dockZoom {
   opacity: 0;
-  transform: translate3d(101px, 0, 0) scale(0.86);
+  transform: translate3d(var(--dock-btn-x), 0, 0) scale(0.86);
   pointer-events: none;
 }
-#dockKeyboard:active {
-  transform: translate3d(101px, 0, 0) scale(0.94);
+#dockKeyboard:active,
+#dockZoom:active {
+  transform: translate3d(var(--dock-btn-x), 0, 0) scale(0.94);
   background: rgba(59, 130, 246, 0.36);
   border-color: rgba(96, 165, 250, 0.65);
 }
@@ -1241,16 +1261,10 @@ body.view-mode {
     --dock-scale: 1.12;
   }
   #dockKeyboard {
-    transform: translate3d(112px, 0, 0) scale(1);
+    --dock-btn-x: 112px;
   }
-  #dockKeyboard.dock-hidden {
-    transform: translate3d(112px, 18px, 0) scale(0.86);
-  }
-  #viewer:has(#mouseDock.dragging) #dockKeyboard {
-    transform: translate3d(112px, 0, 0) scale(0.86);
-  }
-  #dockKeyboard:active {
-    transform: translate3d(112px, 0, 0) scale(0.94);
+  #dockZoom {
+    --dock-btn-x: -158px;
   }
 }
 @media (min-width: 430px) {
@@ -1258,31 +1272,27 @@ body.view-mode {
     --dock-scale: 1.16;
   }
   #dockKeyboard {
-    transform: translate3d(116px, 0, 0) scale(1);
+    --dock-btn-x: 116px;
   }
-  #dockKeyboard.dock-hidden {
-    transform: translate3d(116px, 18px, 0) scale(0.86);
-  }
-  #viewer:has(#mouseDock.dragging) #dockKeyboard {
-    transform: translate3d(116px, 0, 0) scale(0.86);
-  }
-  #dockKeyboard:active {
-    transform: translate3d(116px, 0, 0) scale(0.94);
+  #dockZoom {
+    --dock-btn-x: -162px;
   }
 }
 #dockKeyboard.dock-solo {
-  transform: translate3d(-23px, 0, 0) scale(1);
+  --dock-btn-x: -23px;
 }
-#dockKeyboard.dock-solo.dock-hidden {
-  transform: translate3d(-23px, 18px, 0) scale(0.86);
+#viewer:has(#dockZoom:not([hidden])) #dockKeyboard.dock-solo {
+  --dock-btn-x: 6px;
 }
-#dockKeyboard.dock-solo:active {
-  transform: translate3d(-23px, 0, 0) scale(0.94);
+#dockZoom.dock-solo {
+  --dock-btn-x: -52px;
 }
-#dockKeyboard[hidden] {
+#dockKeyboard[hidden],
+#dockZoom[hidden] {
   display: none;
 }
-#dockKeyboard .icon {
+#dockKeyboard .icon,
+#dockZoom .icon {
   width: 20px;
   height: 20px;
 }
@@ -1378,6 +1388,22 @@ body.view-mode {
     0 0 0 1px rgba(96, 165, 250, 0.35),
     inset 0 2px 5px rgba(0, 0, 0, 0.55),
     inset 0 -2px 5px rgba(0, 0, 0, 0.55);
+}
+#viewer:has(#dockZoom[aria-pressed='true']) #mouseDock:not(.cursor-under) .mouseWheel {
+  border-color: rgba(96, 165, 250, 0.68);
+  box-shadow:
+    0 0 0 1px rgba(96, 165, 250, 0.24),
+    inset 0 2px 4px rgba(0, 0, 0, 0.38),
+    inset 0 -2px 4px rgba(0, 0, 0, 0.38);
+}
+#viewer:has(#dockZoom[aria-pressed='true']) #mouseDock .mouseWheel .wheelRidges {
+  background-image: repeating-linear-gradient(
+    to bottom,
+    rgba(147, 197, 253, 0.72) 0px,
+    rgba(147, 197, 253, 0.72) 1.5px,
+    transparent 1.5px,
+    transparent 6px
+  );
 }
 #mouseDock.cursor-under::before {
   background: transparent;

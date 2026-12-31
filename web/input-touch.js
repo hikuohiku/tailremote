@@ -35,6 +35,10 @@ export function installTouchInput({
   onHardwareKey,
   onProxyBlur,
   isCapturingPaste,
+  isRemoteZoom = () => false,
+  beginMagnify,
+  changeMagnify,
+  endMagnify,
 }) {
   const { latched } = state;
   const mouseDock = document.getElementById('mouseDock');
@@ -481,6 +485,13 @@ export function installTouchInput({
     clearTimeout(holdTimer);
   }
 
+  function endRemotePinch(emit = true) {
+    if (gesture?.remotePinch) {
+      gesture.remotePinch = false;
+      if (emit) endMagnify?.();
+    }
+  }
+
   stage.addEventListener(
     'touchstart',
     (event) => {
@@ -494,6 +505,7 @@ export function installTouchInput({
       stopPanInertia();
       zoom.stopSettle?.();
       endDrag();
+      endRemotePinch();
       const touches = event.targetTouches;
       const count = touches.length;
       if (!count) return;
@@ -593,14 +605,29 @@ export function installTouchInput({
           // Lock once using cumulative motion: spread zooms, parallel motion scrolls.
           g.kind = totalSpread >= totalTravel * 0.7 && totalSpread >= 10 ? 'pinch' : 'scroll';
           if (g.kind === 'pinch') {
-            g.pinchStartScale = zoom.scale;
-            g.pinchStartSpan = distance;
+            if (isRemoteZoom()) {
+              g.remotePinch = true;
+              g.wasRemotePinch = true;
+              g.lastPinchSpan = distance;
+              beginMagnify?.(g.target || state.pos);
+            } else {
+              g.pinchStartScale = zoom.scale;
+              g.pinchStartSpan = distance;
+            }
           }
         }
         if (g.kind === 'pinch') {
-          if (g.pinchStartSpan > 0) zoom.zoomAt((g.pinchStartScale * distance) / g.pinchStartSpan, g.last, p, true);
-          if (!g.direct) {
-            clampCursorToViewport();
+          if (g.remotePinch) {
+            if (g.lastPinchSpan > 0 && distance > 0) {
+              const amount = distance / g.lastPinchSpan - 1;
+              g.lastPinchSpan = distance;
+              if (amount) changeMagnify?.(g.target || state.pos, amount);
+            }
+          } else if (!g.wasRemotePinch) {
+            if (g.pinchStartSpan > 0) zoom.zoomAt((g.pinchStartScale * distance) / g.pinchStartSpan, g.last, p, true);
+            if (!g.direct) {
+              clampCursorToViewport();
+            }
           }
         } else {
           send({ type: 'wheel', ...state.pos, dx: -dx, dy: -dy, modifiers: modifiers() });
@@ -663,9 +690,14 @@ export function installTouchInput({
       if (event.cancelable) event.preventDefault();
       stopEdgeAutoPan();
       clearTimeout(holdTimer);
+      if (gesture.remotePinch && event.targetTouches.length < 2) {
+        endRemotePinch();
+      }
       if (event.targetTouches.length) return;
       if (gesture.drag) endDrag();
-      else if (gesture.kind === 'oneHandZoom') {
+      else if (gesture.wasRemotePinch) {
+        endRemotePinch();
+      } else if (gesture.kind === 'oneHandZoom') {
         zoom.settle?.();
       } else if (gesture.kind === 'pinch' || gesture.kind === 'pan') {
         zoom.settle?.();
@@ -730,6 +762,7 @@ export function installTouchInput({
     stopPanInertia();
     zoom.settle?.();
     endDrag();
+    endRemotePinch();
     gesture = null;
   });
 
@@ -769,8 +802,10 @@ export function installTouchInput({
       zoom.stopSettle?.();
       stopEdgeAutoPan();
       clearTimeout(holdTimer);
+      endRemotePinch(false);
       gesture = null;
     },
+    cancelRemotePinch: () => endRemotePinch(true),
     isTouchGestureActive: () => Boolean(gesture),
     ...softKb,
   };
