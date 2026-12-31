@@ -188,6 +188,7 @@ set(TR_LINUX_SOURCES
   src/input/tr_input_xkb.c
   src/input/tr_input_hypr.c
   src/input/tr_stylus_uinput.c
+  src/input/tr_touchpad_uinput.c
   src/tr_clipboard_wayland.c
   src/tr_wayland_dnd.c
   src/tr_wayland_dnd_protocol.c

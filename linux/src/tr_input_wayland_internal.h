@@ -4,6 +4,7 @@
 #include "input/tr_input_hypr.h"
 #include "input/tr_input_portal.h"
 #include "input/tr_input_xkb.h"
+#include "input/tr_touchpad_uinput.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -105,6 +106,7 @@ struct tr_input {
     tr_xkb_t xkb;
     tr_input_hypr_t hypr;
     tr_input_portal_t portal;
+    tr_touchpad_uinput_t touchpad;
 };
 
 extern const struct wl_keyboard_listener tr_input_keyboard_listener;

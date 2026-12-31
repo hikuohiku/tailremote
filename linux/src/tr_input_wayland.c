@@ -318,6 +318,8 @@ tr_input_t *tr_input_create_for_display(const char *display_id) {
     tr_xkb_init(&in->xkb);
     tr_input_hypr_init(&in->hypr);
     tr_input_portal_init(&in->portal);
+    tr_touchpad_uinput_init(&in->touchpad);
+    (void)tr_touchpad_uinput_open(&in->touchpad);
 
     wl_registry_add_listener(in->registry, &k_registry_listener, in);
     tr_input_sync_events_locked(in, true, false);
@@ -387,7 +389,8 @@ void tr_input_set_portal_stream(tr_input_t *in, struct tr_portal_session *portal
         tr_input_portal_attach(&in->portal, route ? base->ops : NULL, route);
         if (route) base->ops->unref(route);
     } else {
-        tr_input_portal_detach(&in->portal);
+        tr_touchpad_uinput_destroy(&in->touchpad);
+    tr_input_portal_detach(&in->portal);
     }
     pthread_mutex_unlock(&in->lock);
 }
@@ -444,6 +447,7 @@ void tr_input_destroy(tr_input_t *in) {
         }
         in->seat = NULL;
     }
+    tr_touchpad_uinput_destroy(&in->touchpad);
     tr_input_portal_detach(&in->portal);
     tr_input_hypr_close(&in->hypr);
     tr_xkb_destroy(&in->xkb);
@@ -581,12 +585,14 @@ void tr_input_magnify(tr_input_t *in, tr_magnify_phase_t phase,
     bool need_flush = false;
 
     if (phase == TR_MAGNIFY_END) {
+        tr_touchpad_uinput_pinch_end(&in->touchpad);
         if (tr_input_set_magnify_ctrl_locked(in, false)) {
             need_flush = true;
         }
         in->magnify_active = false;
     } else if (phase == TR_MAGNIFY_BEGIN || phase == TR_MAGNIFY_CHANGE) {
-        if (has_pos && isfinite(norm_x) && isfinite(norm_y) && in->vptr && in->display) {
+        if (!in->magnify_active && has_pos && isfinite(norm_x) && isfinite(norm_y) &&
+            in->vptr && in->display) {
             if (norm_x < 0.0) norm_x = 0.0;
             if (norm_x > 1.0) norm_x = 1.0;
             if (norm_y < 0.0) norm_y = 0.0;
@@ -596,23 +602,43 @@ void tr_input_magnify(tr_input_t *in, tr_magnify_phase_t phase,
             zwlr_virtual_pointer_v1_motion_absolute(
                 in->vptr, tr_input_now_ms(), x, y, 65535u, 65535u);
             zwlr_virtual_pointer_v1_frame(in->vptr);
-            need_flush = true;
+            wl_display_flush(in->display);
         }
-        in->magnify_active = true;
-        if (tr_input_set_magnify_ctrl_locked(in, true)) {
-            need_flush = true;
-        }
-        if (isfinite(amount) && amount != 0.0 && in->vptr && in->display) {
-            if (amount < -4.0) amount = -4.0;
-            if (amount >  4.0) amount =  4.0;
-            const double dy = -amount * 100.0;
-            const uint32_t ts = tr_input_now_ms();
-            zwlr_virtual_pointer_v1_axis_source(in->vptr, WL_POINTER_AXIS_SOURCE_CONTINUOUS);
-            zwlr_virtual_pointer_v1_axis(in->vptr, ts,
-                                         WL_POINTER_AXIS_VERTICAL_SCROLL,
-                                         wl_fixed_from_double(dy));
-            zwlr_virtual_pointer_v1_frame(in->vptr);
-            need_flush = true;
+        if (tr_touchpad_uinput_pinch_begin(&in->touchpad)) {
+            in->magnify_active = true;
+            if (isfinite(amount) && amount != 0.0) {
+                (void)tr_touchpad_uinput_pinch_update(&in->touchpad, amount);
+            }
+        } else {
+            if (in->magnify_active && has_pos && isfinite(norm_x) && isfinite(norm_y) &&
+                in->vptr && in->display) {
+                if (norm_x < 0.0) norm_x = 0.0;
+                if (norm_x > 1.0) norm_x = 1.0;
+                if (norm_y < 0.0) norm_y = 0.0;
+                if (norm_y > 1.0) norm_y = 1.0;
+                const uint32_t x = (uint32_t)(norm_x * 65535.0 + 0.5);
+                const uint32_t y = (uint32_t)(norm_y * 65535.0 + 0.5);
+                zwlr_virtual_pointer_v1_motion_absolute(
+                    in->vptr, tr_input_now_ms(), x, y, 65535u, 65535u);
+                zwlr_virtual_pointer_v1_frame(in->vptr);
+                need_flush = true;
+            }
+            in->magnify_active = true;
+            if (tr_input_set_magnify_ctrl_locked(in, true)) {
+                need_flush = true;
+            }
+            if (isfinite(amount) && amount != 0.0 && in->vptr && in->display) {
+                if (amount < -4.0) amount = -4.0;
+                if (amount >  4.0) amount =  4.0;
+                const double dy = -amount * 100.0;
+                const uint32_t ts = tr_input_now_ms();
+                zwlr_virtual_pointer_v1_axis_source(in->vptr, WL_POINTER_AXIS_SOURCE_CONTINUOUS);
+                zwlr_virtual_pointer_v1_axis(in->vptr, ts,
+                                             WL_POINTER_AXIS_VERTICAL_SCROLL,
+                                             wl_fixed_from_double(dy));
+                zwlr_virtual_pointer_v1_frame(in->vptr);
+                need_flush = true;
+            }
         }
     }
 
@@ -670,6 +696,7 @@ void tr_input_release_all(tr_input_t *in) {
     }
     in->magnify_active = false;
     in->magnify_synth_ctrl = false;
+    tr_touchpad_uinput_pinch_end(&in->touchpad);
     tr_input_portal_release_all(&in->portal);
     pthread_mutex_unlock(&in->lock);
 }
